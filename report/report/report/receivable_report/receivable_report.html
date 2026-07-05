@@ -145,6 +145,8 @@
                 <th>Date</th>
                 <th>Voucher No</th>
                 <th>Customer PO No</th>
+                <th>BL/AWB No</th>
+                <th>PO/BL No</th>
                 <th>Invoice Amount</th>
                 <th>O/S Amount</th>
                 <th>Running Total</th> 
@@ -159,6 +161,8 @@
                     <td>{%= frappe.datetime.str_to_user(data[i].posting_date) %}</td>
                     <td>{%= data[i].name %}</td>
                     <td>{%= data[i].po_no || '-' %}</td>
+                    <td>{%= data[i].bl_awb_no || '-' %}</td>
+                    <td>{%= data[i].po_bl_no || '-' %}</td>
                     <td class="text-right">{%= (data[i].amount || 0).toFixed(2) %}</td>
                     <td class="text-right">{%= (data[i].os_amount || 0).toFixed(2) %}</td>
                     <td class="text-right">{%= (data[i].running_total || 0).toFixed(2) %}</td> 
