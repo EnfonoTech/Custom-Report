@@ -168,7 +168,11 @@ def execute(filters=None):
 
         inv["ageing"] = age
 
-        amt = abs(os_amount)
+        # Bucket the same signed value the running total and the TOTAL row use.
+        # abs() here made every credit note ADD to its ageing bucket while the total
+        # row subtracted it, so the buckets never summed to the outstanding total
+        # (one credit note of 22,310 opened a 44,620 gap).
+        amt = effect
 
         if age < 30:
             ageing["ageing_30"] += amt
