@@ -11,7 +11,7 @@ def execute(filters=None):
     # -----------------------
     columns = [
         {"fieldname": "posting_date", "label": "Date", "fieldtype": "Date", "width": 130},
-        {"fieldname": "name", "label": "Voucher No", "fieldtype": "Link", "options": "Sales Invoice", "width": 180},
+        {"fieldname": "name", "label": "Voucher No", "fieldtype": "Dynamic Link", "options": "voucher_type", "width": 180},
         {"fieldname": "narration", "label": "Narration", "fieldtype": "Data", "width": 110},
     ]
 
@@ -96,6 +96,17 @@ def execute(filters=None):
         fields=fields,
         order_by="posting_date",
     )
+
+    for inv in invoices:
+        inv["voucher_type"] = "Sales Invoice"
+
+    # Sales Invoices are not the whole receivable. A Journal Entry, an unallocated Payment
+    # Entry or a Dunning posted against the party lands on Debtors too, and the statement
+    # used to ignore it - DP WORLD LOGISTICS showed 146,280.54 while the ledger said
+    # 152,287.46, the gap being one JE of 6,006.92. The Payment Ledger is the receivable
+    # subledger, so the still-open balance of any voucher is its net PLE amount.
+    invoices.extend(get_other_open_vouchers(filters))
+    invoices.sort(key=lambda row: (getdate(row.get("posting_date")) if row.get("posting_date") else getdate("1900-01-01")))
 
     if not invoices:
         return columns, []
@@ -199,6 +210,7 @@ def execute(filters=None):
     # -----------------------
     data.append({
         "narration": "TOTAL",
+        "voucher_type": None,
         "debit": total_debit,
         "credit": total_credit,
         "os_amount": net_balance,
@@ -212,3 +224,83 @@ def execute(filters=None):
     })
 
     return columns, data
+
+
+def get_other_open_vouchers(filters):
+    """Open receivable vouchers that are NOT Sales Invoices, straight from the Payment Ledger.
+
+    A voucher is open when its net Payment Ledger amount (allocations included) is non-zero -
+    the same basis Payment Reconciliation uses, so the statement ties to the ledger.
+    """
+    if not filters or not filters.get("customer"):
+        return []
+
+    conditions = ["ple.party_type = 'Customer'", "ple.party = %(customer)s", "ple.delinked = 0"]
+    values = {"customer": filters.get("customer")}
+
+    if filters.get("company"):
+        conditions.append("ple.company = %(company)s")
+        values["company"] = filters.get("company")
+
+    if filters.get("to_date"):
+        conditions.append("ple.posting_date <= %(to_date)s")
+        values["to_date"] = filters.get("to_date")
+
+    rows = frappe.db.sql(
+        """
+        SELECT
+            ple.against_voucher_type AS voucher_type,
+            ple.against_voucher_no AS name,
+            SUM(ple.amount) AS outstanding_amount,
+            MIN(ple.posting_date) AS posting_date
+        FROM `tabPayment Ledger Entry` ple
+        WHERE {conditions}
+            AND ple.against_voucher_type != 'Sales Invoice'
+        GROUP BY ple.against_voucher_type, ple.against_voucher_no
+        HAVING ABS(SUM(ple.amount)) > 0.004
+        """.format(conditions=" AND ".join(conditions)),
+        values,
+        as_dict=True,
+    )
+
+    from_date = filters.get("from_date")
+    vouchers = []
+
+    for row in rows:
+        # An entry opened before the window but still unpaid belongs on the statement,
+        # otherwise the closing balance cannot match the ledger.
+        if from_date and getdate(row.posting_date) < getdate(from_date) and not flt(row.outstanding_amount):
+            continue
+
+        outstanding = flt(row.outstanding_amount)
+
+        vouchers.append({
+            "name": row.name,
+            "voucher_type": row.voucher_type,
+            "posting_date": row.posting_date,
+            "grand_total": abs(outstanding),
+            "outstanding_amount": abs(outstanding) if outstanding > 0 else -abs(outstanding),
+            "is_return": 1 if outstanding < 0 else 0,
+            "customer": filters.get("customer"),
+            "customer_name": frappe.db.get_value("Customer", filters.get("customer"), "customer_name"),
+            "custom_job_record": get_voucher_remark(row.voucher_type, row.name),
+        })
+
+    return vouchers
+
+
+def get_voucher_remark(voucher_type, voucher_no):
+    """Short label for a non-invoice row, so the Narration column is not blank."""
+    field_by_doctype = {
+        "Journal Entry": "user_remark",
+        "Payment Entry": "remarks",
+        "Dunning": "customer_name",
+    }
+    fieldname = field_by_doctype.get(voucher_type)
+    remark = None
+
+    if fieldname and frappe.db.has_column(voucher_type, fieldname):
+        remark = frappe.db.get_value(voucher_type, voucher_no, fieldname)
+
+    remark = (remark or voucher_type or "").strip()
+    return remark.split("\n")[0][:60]
