@@ -26,6 +26,8 @@ def execute(filters=None):
         {"fieldname": "posting_date", "label": "Date", "fieldtype": "Date", "width": 120},
         {"fieldname": "name", "label": "Voucher No", "fieldtype": "Link", "options": "Sales Invoice", "width": 200},
         {"fieldname": "po_no", "label": "Customer PO No", "fieldtype": "Data", "width": 150},
+        {"fieldname": "bl_awb_no", "label": "BL/AWB No", "fieldtype": "Data", "width": 130},
+        {"fieldname": "po_bl_no", "label": "PO/BL No", "fieldtype": "Data", "width": 130},
         {"fieldname": "amount", "label": "Invoice Amount", "fieldtype": "Currency", "width": 150},
         {"fieldname": "os_amount", "label": "O/S Amount", "fieldtype": "Currency", "width": 150},
         {"fieldname": "running_total", "label": "Running Total", "fieldtype": "Currency", "width": 150},  
@@ -84,6 +86,21 @@ def execute(filters=None):
         order_by='posting_date',
     )
 
+    job_record_map = {}
+    warehouse_job_record_map = {}
+
+    if invoices:
+        job_record_names = list({inv.get('custom_job_record') for inv in invoices if inv.get('custom_job_record')})
+        warehouse_job_record_names = list({inv.get('custom_warehouse_job_record') for inv in invoices if inv.get('custom_warehouse_job_record')})
+
+        if job_record_names and frappe.db.exists('DocType', 'Job Record') and frappe.get_meta('Job Record').has_field('custom_blawb_no'):
+            for jr in frappe.get_all('Job Record', filters={'name': ['in', job_record_names]}, fields=['name', 'custom_blawb_no', 'custom_pobl_no']):
+                job_record_map[jr.name] = jr
+
+        if warehouse_job_record_names and frappe.db.exists('DocType', 'Warehouse Job Record') and frappe.get_meta('Warehouse Job Record').has_field('custom_blawb_no'):
+            for wjr in frappe.get_all('Warehouse Job Record', filters={'name': ['in', warehouse_job_record_names]}, fields=['name', 'custom_blawb_no', 'custom_pobl_no']):
+                warehouse_job_record_map[wjr.name] = wjr
+
     if invoices:
         as_of_date = today()
     
@@ -115,9 +132,13 @@ def execute(filters=None):
                 or invoice.get("custom_warehouse_job_record")
                 or ""
             )
+            job_ref = job_record_map.get(invoice.get("custom_job_record")) or warehouse_job_record_map.get(invoice.get("custom_warehouse_job_record"))
+            invoice["bl_awb_no"] = job_ref.get("custom_blawb_no") if job_ref else ""
+            invoice["po_bl_no"] = job_ref.get("custom_pobl_no") if job_ref else ""
+
             invoice["amount"] = amount
             invoice["os_amount"] = os_amount
-            invoice["balance"] = running_balance  
+            invoice["balance"] = running_balance
 
             running_balance -= os_amount 
             running_total += os_amount 
