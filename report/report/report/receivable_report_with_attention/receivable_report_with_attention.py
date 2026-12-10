@@ -4,7 +4,7 @@ from frappe.utils import flt, getdate, money_in_words, today
 # Sales Invoice link field -> (job doctype, attention fields in order of preference).
 # Only the Job Record is used; Warehouse Job Record is deliberately left out.
 JOB_LINKS = {
-	"custom_job_record": ("Job Record", ("attentions", "attention")),
+	"custom_job_record": ("Job Record", ("custom_attentions", "attentions", "attention")),
 }
 
 AGEING_LIMITS = (30, 60, 90, 120, 150, 180)
